@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.SystemClock
+import androidx.camera.core.Camera
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -23,6 +24,9 @@ class OpticalTorchTransmitter(context: Context) {
     private val backCameraId: String? = findBackCameraWithFlash()
     private var transmitJob: Job? = null
 
+    // CameraX가 점유 중인 활성 카메라 참조 (충돌 방지용)
+    var activeCamera: Camera? = null
+
     private fun findBackCameraWithFlash(): String? {
         return try {
             cameraManager.cameraIdList.firstOrNull { id ->
@@ -33,6 +37,20 @@ class OpticalTorchTransmitter(context: Context) {
             }
         } catch (e: Exception) {
             null
+        }
+    }
+
+    private fun setFlashState(turnOn: Boolean) {
+        try {
+            val camera = activeCamera
+            if (camera != null && camera.cameraInfo.hasFlashUnit()) {
+                // CameraX 세션이 열려 있을 때는 CameraControl을 통해 안전하게 제어
+                camera.cameraControl.enableTorch(turnOn)
+            } else if (backCameraId != null) {
+                cameraManager.setTorchMode(backCameraId, turnOn)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -50,7 +68,8 @@ class OpticalTorchTransmitter(context: Context) {
         repeatCount: Int = 3,
         onProgress: ((currentBitIndex: Int, totalBits: Int, isTorchOn: Boolean) -> Unit)? = null
     ) = coroutineScope {
-        val cameraId = backCameraId ?: return@coroutineScope
+        if (activeCamera == null && backCameraId == null) return@coroutineScope
+
         val singleFrame = PREAMBLE + payload32Bit
         val fullBitStream = singleFrame.repeat(repeatCount)
 
@@ -65,7 +84,7 @@ class OpticalTorchTransmitter(context: Context) {
                     val shouldTurnOn = fullBitStream[i] == '1'
 
                     if (lastTorchState != shouldTurnOn) {
-                        cameraManager.setTorchMode(cameraId, shouldTurnOn)
+                        setFlashState(shouldTurnOn)
                         lastTorchState = shouldTurnOn
                     }
 
@@ -78,10 +97,7 @@ class OpticalTorchTransmitter(context: Context) {
                     }
                 }
             } finally {
-                try {
-                    cameraManager.setTorchMode(cameraId, false)
-                } catch (_: Exception) {
-                }
+                setFlashState(false)
             }
         }
         transmitJob?.join()
@@ -89,5 +105,6 @@ class OpticalTorchTransmitter(context: Context) {
 
     fun stop() {
         transmitJob?.cancel()
+        setFlashState(false)
     }
 }

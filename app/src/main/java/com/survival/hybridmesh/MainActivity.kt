@@ -265,6 +265,7 @@ class MainActivity : AppCompatActivity() {
                     imageAnalysis
                 )
                 boundCamera = camera
+                torchTransmitter.activeCamera = camera
 
                 val exposureRange = camera.cameraInfo.exposureState.exposureCompensationRange
                 if (exposureRange.lower < 0) {
@@ -305,11 +306,17 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun getLastKnownGpsCoordinates(): Pair<Double, Double> {
-        val locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
-        val gpsLoc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-        return if (gpsLoc != null) {
-            Pair(gpsLoc.latitude, gpsLoc.longitude)
-        } else {
+        return try {
+            val locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
+            val gpsLoc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            if (gpsLoc != null) {
+                Pair(gpsLoc.latitude, gpsLoc.longitude)
+            } else {
+                Pair(36.38200, 127.39400)
+            }
+        } catch (e: SecurityException) {
+            appendLog("위치 권한이 없어 기본 좌표를 사용합니다.")
             Pair(36.38200, 127.39400)
         }
     }
